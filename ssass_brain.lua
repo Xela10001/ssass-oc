@@ -3,7 +3,9 @@
 --   ssass_brain 71296000   set the target (total antimatter per SSASS, L) for every SSASS and run
 --   ssass_brain            run with the last target
 -- It broadcasts the target every 2 s, hands ssass_node.lua to unit computers when they boot, numbers
--- the SSASSs in the order they first report, and shows them on a dashboard. Type on the dashboard:
+-- the SSASSs in the order they first report, and shows them on a dashboard, with their problems. An
+-- SSASS with a hatch that can't be filled stops by itself (STOP): it drains into ME and refills once
+-- the hatch is fixed. Type on the dashboard:
 --   off 3 4      switch SSASS 3 and 4 off: their hatches drain into ME
 --   on 3         switch SSASS 3 back on: it refills from ME stock, then from its own production
 --   target 60000000   new target for every SSASS
@@ -83,7 +85,8 @@ local function draw()
   add(("target %s L per SSASS (%s L per hatch)"):format(fmt(target), fmt(target // 16)))
   add(" #  state       antimatter   fill   private tanks  status")
   for n = 1, count do
-    local s, probs, state = ss[n], {}, off[n] and "OFF" or "on"
+    local s, probs = ss[n], {}
+    local state = off[n] and "OFF" or s and s.stop and "STOP" or "on"
     for a, u in pairs(units) do
       if unitOf[a] == n then
         local who = "unit " .. a:sub(1, 8)
@@ -193,7 +196,14 @@ while true do
         save()
       end
       units[from] = { m = m, p = e[8], at = now }
-      if from == m and unitOf[m] then ss[unitOf[m]] = { L = e[9], spare = e[10], why = tostring(e[11]), at = now } end
+      if from == m and unitOf[m] then
+        local n, stop = unitOf[m], e[12] ~= "" and e[12] or nil
+        if stop ~= (ss[n] and ss[n].stop) then
+          note(stop and ("SSASS %d STOPPED: hatch %s can't be filled"):format(n, stop)
+            or ("SSASS %d restarted"):format(n))
+        end
+        ss[n] = { L = e[9], spare = e[10], why = tostring(e[11]), stop = stop, at = now }
+      end
     end
   end
 end

@@ -444,7 +444,8 @@ def scenarios():
 def numbered_on_off():
     """8M L in ME, target 3,456,000. SSASS A is built empty with hatch 5's front input off; it's fixed at
     40 s. SSASS B is built empty at 170 s. Both must fill from stock and be numbered 1 and 2. At 290 s
-    `off 2` drains B into ME; at 380 s `on 2` refills it from stock."""
+    `off 2` drains B into ME; at 380 s `on 2` refills it from stock. At 300 s hatch 9 of the full A
+    loses its front input: A must stop and drain into ME, and refill once it's fixed at 345 s."""
     random.seed(4)
     goal = 3_456_000 // 16
     w = World(me=8_000_000, settle=0)
@@ -461,29 +462,35 @@ def numbered_on_off():
     def build_b():
         b.append(w.add_forge(0))
 
-    w.run(500, [(40, lambda: snap("blocked")), (40, a.no_front.clear), (90, lambda: snap("fixed")),
+    w.run(520, [(40, lambda: snap("blocked")), (40, a.no_front.clear), (90, lambda: snap("fixed")),
                 (170, lambda: snap("A full")), (170, build_b), (290, lambda: snap("B full")),
-                (290, lambda: w.brain.type("off 2")), (380, lambda: snap("B off")),
+                (290, lambda: w.brain.type("off 2")), (300, lambda: a.no_front.add(9)),
+                (345, lambda: snap("A stopped")), (345, a.no_front.clear), (380, lambda: snap("B off")),
                 (380, lambda: w.brain.type("on 2"))])
     b = b[0]
-    print(f"numbered, on/off: A {seen['A full'][2][0]} L/hatch at 170 s, B {seen['B full'][2][1]} 120 s after "
-          f"it was built, B {seen['B off'][2][1]} 90 s after `off 2`, {last_level(b)} 120 s after `on 2`; "
+    print(f"numbered, on/off, stop: A {seen['A full'][2][0]} L/hatch at 170 s, B {seen['B full'][2][1]} 120 s after "
+          f"it was built, B {seen['B off'][2][1]} 90 s after `off 2`, {last_level(b)} 140 s after `on 2`; "
+          f"A {seen['A stopped'][2][0]} 45 s after hatch 9 was blocked, {last_level(a)} 175 s after it was fixed; "
           f"ME {w.me} L, penalty A {a.penalty} L, B {b.penalty} L")
     print("  dashboard at 40 s:", *seen["blocked"][0].splitlines()[:5], sep="\n    ")
+    print("  dashboard at 345 s:", *seen["A stopped"][0].splitlines()[:6], sep="\n    ")
     print("  dashboard at the end:", *w.dashboard().splitlines()[:5], sep="\n    ")
     assert "tp05-tra: can't fill" in seen["blocked"][0] or "tp05-tra: refused" in seen["blocked"][0], \
         "the dashboard must name the hatch"
+    assert " 1  STOP" in seen["blocked"][0], "a hatch that can't be filled stops its SSASS"
     # A unit switching a cycle off costs half a rise per hatch: rare (~0.3% of cycles), typically 0-2k L
     # per 3.456M fill, worst seen ~50k. Before the noFill guard the blocked hatch alone cost 1.27M.
     assert a.penalty < 70_000 and b.penalty < 70_000, \
         "imbalance penalty under 2% of what's filled from stock; a hatch that can't be filled must stop the rise"
-    assert "tp05" not in seen["fixed"][0], "the problem must clear once it's fixed"
+    assert "! tp05" not in seen["fixed"][0], "the problem must clear once it's fixed"
     assert seen["A full"][2][0] == (goal, goal), "A must fill from stock"
     assert seen["B full"][2][1] == (goal, goal), "B must fill from stock"
+    assert seen["A stopped"][2][0] == (0, 0) and " 1  STOP" in seen["A stopped"][0] \
+        and "! tp09" in seen["A stopped"][0], "stop: A drains into ME, and the dashboard says why"
     assert seen["B off"][2][1] == (0, 0) and seen["B off"][1] > seen["B full"][1] + 3_000_000, "off: B drains into ME"
-    assert last_level(b) == last_level(a) == (goal, goal), "on: B refills; A is untouched throughout"
+    assert last_level(b) == last_level(a) == (goal, goal), "B refills after `on 2`, A once its hatch is fixed"
     rows = [l for l in w.dashboard().splitlines() if l[:2] in (" 1", " 2")]
-    assert len(rows) == 2 and "OFF" not in w.dashboard(), "two SSASSs, numbered 1 and 2, both on"
+    assert len(rows) == 2 and all(r[4:6] == "on" for r in rows), "two SSASSs, numbered 1 and 2, both on"
     assert not w.logs, "no unit may crash: " + "; ".join(w.logs)
 
 

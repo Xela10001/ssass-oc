@@ -36,6 +36,8 @@ Each row shows whether the SSASS is on, the antimatter in its hatches, how full 
 
 Each problem names the transposer by the first 8 characters of its address (the OpenComputers Analyzer shows it). Once you fix a problem, it clears within about 5 seconds.
 
+A hatch that can't be filled stops its SSASS. The row shows `STOP`, and the problem line below it names the hatch. Left running, that hatch would fall behind whenever the forge's noise went against it, and each time the forge would halve the other 15 hatches toward it. Its front still drains, so the units drain the whole SSASS into ME instead. Once a retest shows the hatch takes fills again, the SSASS refills from ME by itself. The stop waits until a retest 5 seconds later confirms the problem, so a single refused fill doesn't empty an SSASS. Until then, the level just stops rising. Refilling takes about 90 seconds for 3,456,000 L, and about 26 minutes at Stage 4, provided the stock is still in ME.
+
 Type a command and press Enter:
 
 | Command | Effect |
@@ -103,7 +105,7 @@ Between hatch reads, the unit keeps each private tank between 2 and 4 times `low
 - **Excess** goes into the interface, which means into ME.
 - **A shortfall** is pulled from the interface when it has antimatter.
 
-The master raises the level only by what the poorest private tank can pay while keeping `low` in reserve. So the level never rises on antimatter a hatch can't actually reach. While the level is below the target, each private tank also pulls up to two rises' worth from its interface, which means from ME stock. A new SSASS therefore fills from stock: in the simulation, about 45,000 L/s per SSASS, so 3,456,000 L takes about 90 seconds. A hatch with a fill problem stops all rises until it's fixed. Otherwise the forge would halve every other hatch toward it each cycle.
+The master raises the level only by what the poorest private tank can pay while keeping `low` in reserve. So the level never rises on antimatter a hatch can't actually reach. While the level is below the target, each private tank also pulls up to two rises' worth from its interface, which means from ME stock. A new SSASS therefore fills from stock: in the simulation, about 45,000 L/s per SSASS, so 3,456,000 L takes about 90 seconds. A hatch with a fill problem stops all rises at once, and stops the SSASS once a retest confirms it (see the dashboard section).
 
 The master works out the cycle's exact tick from its readings and sends the next level 12 ticks after it. Every computer switches at the next cycle, so the hatches stay equal while the level moves. A unit that was too busy to read the level before that cycle switches as soon as it does.
 
@@ -138,7 +140,7 @@ The scenarios are:
 - recovery from a power loss with ME and every tank emptied,
 - a kickstart from 17 L,
 - one interface starved by AE2 while the others hold the spare (the collapse seen in game),
-- two SSASSs built empty, filled from 8M L of stock and numbered 1 and 2, one of them with a hatch whose front input is off until it's fixed; then `off 2` and `on 2` from the dashboard.
+- two SSASSs built empty, filled from 8M L of stock and numbered 1 and 2, one of them with a hatch whose front input is off until it's fixed; then `off 2` and `on 2` from the dashboard, and a hatch of the full SSASS 1 losing its front input (it must stop, drain into ME, and refill once fixed).
 
 The last one also measures the cost of filling from stock. Now and then a unit switches level a cycle late, and the forge halves the gap: over 24 simulated fills of 3,456,000 L, that cost 5,000 L on average and 45,000 L at worst.
 
