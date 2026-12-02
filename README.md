@@ -4,7 +4,7 @@ OpenComputers automation for the GTNH 2.9 Semi-Stable Antimatter Stabilization S
 
 ## Install
 
-On the brain computer (OpenOS, internet card, tier 2 wireless card), run:
+On the brain computer (OpenOS, a screen, an internet card, a tier 2 wireless card), run:
 
 ```
 wget -f https://raw.githubusercontent.com/Xela10001/ssass-oc/main/install.lua /tmp/i.lua && /tmp/i.lua 71296000
@@ -22,15 +22,40 @@ For each EEPROM, swap this computer's own EEPROM for a blank one when it asks. I
 
 Running the same command again updates the programs and keeps the stored target. After an update, reboot the unit computers so they download the new code.
 
+## The dashboard
+
+The brain's screen lists every SSASS by number. An SSASS gets the next number the first time it reports, about 10 seconds after its unit computers boot, so the first one you build is 1, the next is 2, and so on. The numbers are stored in `/home/ssass_units`; delete that file to renumber from scratch.
+
+Each row shows whether the SSASS is on, the antimatter in its hatches, how full it is against the target, what its private tanks hold, and what it's doing. Problems are listed under the row they belong to:
+
+- a hatch whose front input is off ("can't fill its hatch", or "refused a fill" when it went off while running),
+- a hatch the transposer can't drain into its tank, or a tank it can't empty into the interface,
+- a unit computer running the wrong number of hatches,
+- a unit computer that crashed or has gone silent,
+- the level having to drop because a hatch ran dry.
+
+Each problem names the transposer by the first 8 characters of its address (the OpenComputers Analyzer shows it). Once you fix a problem, it clears within about 5 seconds.
+
+Type a command and press Enter:
+
+| Command | Effect |
+|---|---|
+| `off 3 4` | Switch SSASS 3 and 4 off. Their hatches drain into ME. |
+| `on 3` | Switch SSASS 3 back on. It refills from ME stock. |
+| `target 60000000` | New target for every SSASS. |
+| `q` | Stop the brain. Units hold their level until it runs again. |
+
+An SSASS that's off still costs its base 10M EU/t: the forge charges that every tick while it's formed, even with its controller disabled. Only the part that grows with the antimatter in it goes away.
+
 ## Changing the target
 
-Stop the brain with Ctrl+C, then run:
+Type `target 60000000` on the dashboard, or stop the brain and run:
 
 ```
 /home/ssass_brain.lua 60000000
 ```
 
-Every SSASS follows within a few seconds. Going down, the level drops by at most 16,384 L per hatch per second with LuV transposers. Going up, it only rises as fast as the forge produces antimatter, because it never borrows antimatter it hasn't made.
+Every SSASS follows within a few seconds. Going down, the level drops by at most 16,384 L per hatch per second with LuV transposers. Going up, it takes antimatter from ME stock first, and from the forge's own production once the stock runs out.
 
 ## Building one SSASS
 
@@ -78,20 +103,20 @@ Between hatch reads, the unit keeps each private tank between 2 and 4 times `low
 - **Excess** goes into the interface, which means into ME.
 - **A shortfall** is pulled from the interface when it has antimatter.
 
-The master raises the level only by what the poorest private tank can pay while keeping `low` in reserve. So the level never rises on antimatter a hatch can't actually reach.
+The master raises the level only by what the poorest private tank can pay while keeping `low` in reserve. So the level never rises on antimatter a hatch can't actually reach. While the level is below the target, each private tank also pulls up to two rises' worth from its interface, which means from ME stock. A new SSASS therefore fills from stock: in the simulation, about 45,000 L/s per SSASS, so 3,456,000 L takes about 90 seconds. A hatch with a fill problem stops all rises until it's fixed. Otherwise the forge would halve every other hatch toward it each cycle.
 
-The master works out the cycle's exact tick from its readings and sends the next level 10 ticks after it. Every computer switches at the next cycle, so the hatches stay equal while the level moves.
+The master works out the cycle's exact tick from its readings and sends the next level 12 ticks after it. Every computer switches at the next cycle, so the hatches stay equal while the level moves. A unit that was too busy to read the level before that cycle switches as soon as it does.
 
 - **A hatch is still short when a cycle starts:** its tank and its interface were both empty. The master lowers the level to `low` below that hatch. The hatch drains `low` into its own tank and is covered again, and every other hatch drains into its own tank, so nothing more is lost. Then the level climbs back.
 - **Brain unreachable:** the units hold their current level.
 
-The brain prints the total in the private tanks every 30 seconds per SSASS. At Stage 4 that's about 1.5 to 2 million L per SSASS, roughly 2–3% of what's in the hatches. Everything above that goes to ME for your SLAMs.
+The dashboard shows what the private tanks hold. In the Stage 4 simulation that's about 8.8 million L per SSASS, roughly 15% of what's in the hatches. Everything above that goes to ME for your SLAMs.
 
 ## Starting from nothing
 
 The forge produces nothing from 0 L. Put the antimatter you have into ME (at least 16 L, from the Hyper-Intensity Laser Engraver) and start the brain.
 
-The interfaces pull it from ME, and the private tanks pull it from the interfaces. The master puts 1 L in every hatch that can get it, and the forge's own production fills the rest. From there it ramps by itself, at about the rate the forge produces.
+The interfaces pull it from ME, and the private tanks pull it from the interfaces. The master puts 1 L in every hatch, then at most doubles the level each cycle until it's large enough that every unit sees every cycle. After that it rises 16,384 L per hatch per cycle for as long as the stock lasts, then at about the rate the forge produces.
 
 In the simulation, 17 L grew to about 17,600 L in 20 minutes, with imbalance penalties of 0.1% of production. Starting at 1 L per hatch with about 28,000 L stranded in the interfaces and one interface starved, it reached 60,000 L in 30 minutes, with no measurable penalty.
 
@@ -112,11 +137,15 @@ The scenarios are:
 - a ramp from 64 L,
 - recovery from a power loss with ME and every tank emptied,
 - a kickstart from 17 L,
-- one interface starved by AE2 while the others hold the spare (the collapse seen in game).
+- one interface starved by AE2 while the others hold the spare (the collapse seen in game),
+- two SSASSs built empty, filled from 8M L of stock and numbered 1 and 2, one of them with a hatch whose front input is off until it's fixed; then `off 2` and `on 2` from the dashboard.
+
+The last one also measures the cost of filling from stock. Now and then a unit switches level a cycle late, and the forge halves the gap: over 24 simulated fills of 3,456,000 L, that cost 5,000 L on average and 45,000 L at worst.
 
 ```
 pip install lupa
-python ssass_sim.py
+python ssass_sim.py          # everything, several minutes
+python ssass_sim.py --new    # only the last scenario
 ```
 
 None of this has been tested in game yet.

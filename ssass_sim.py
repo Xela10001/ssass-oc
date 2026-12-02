@@ -72,6 +72,7 @@ class Forge:
         self.world, self.C, self.A = world, C, A
         self.h = [start] * 16
         self.ptank = [0] * 16  # each transposer's private tank
+        self.no_front = set()  # hatches whose front input is off
         self.ifaces = [DualInterface(world) for _ in range(16 // per_iface)]
         self.iface_of = [self.ifaces[i // per_iface] for i in range(16)]
         self.phase = random.randrange(20)
@@ -157,7 +158,7 @@ function(py, code, arg, openos)
   local function sync() Y() end -- an indirect call waits for the next tick
   local kinds, proxies = {}, {}
   for _, i in ipairs(py.ids) do
-    local addr = ("transposer-%02d"):format(i)
+    local addr = ("tp%02d-transposer"):format(i)
     kinds[addr] = "transposer"
     proxies[addr] = {
       getTankCapacity = function(s) sync() return py.cap(s) end,
@@ -188,6 +189,7 @@ function(py, code, arg, openos)
   end
   local function nextMessage()
     local m = table.pack(py.pull())
+    if m[1] == "__key" then return "key_down", "keyboard", m[2], 0, "player" end
     if m[1] then return "modem_message", maddr, m[1], m[2], 0, table.unpack(m, 3, m.n) end
   end
   local computer = {
@@ -209,10 +211,16 @@ function(py, code, arg, openos)
       "math", "string", "table", "coroutine" }) do env[k] = _G[k] end
   env.load = function(c, n, m, e) return load(c, n, m or "t", e or env) end
   if openos then -- the brain runs OpenOS
+    component.gpu = {
+      getResolution = function() return 100, 30 end,
+      set = function(x, y, s) py.screen(y, s) return true end,
+      fill = function() return true end,
+    }
     local mods = {
       component = component,
       computer = computer,
       event = { pull = function(timeout, name) return computer.pullSignal(timeout) end },
+      term = { clear = function() end },
     }
     env.require = function(n) return mods[n] end
     env.print = function(s) py.log(s) end
@@ -243,6 +251,8 @@ class Computer(Endpoint):
             avail = {HATCH: f.h[i], IFACE: f.iface_of[i].tank, PTANK: f.ptank[i]}.get(frm, 0)
             # how much the sink takes; the interface injects straight into ME, without limit
             room = {HATCH: CAP - f.h[i], IFACE: n, PTANK: Forge.PTANK - f.ptank[i]}.get(to, 0)
+            if to == HATCH and i in f.no_front:  # front input not screwdrivered on
+                room = 0
             n = max(0, min(n, avail, room))
             if frm == HATCH:
                 f.h[i] -= n
@@ -273,6 +283,7 @@ class Computer(Endpoint):
             "pull": ep.pull,
             "uptime": lambda: w.tick / 20,
             "log": lambda s: w.logs.append(f"[{w.tick / 20:7.1f}s] {s}"),
+            "screen": w.draw,
             "path": lambda p: w.files[p],
         })
         self.co = lua.eval(LUA_RUNTIME).coroutine(py, self.code, self.arg, self.openos)
@@ -280,14 +291,28 @@ class Computer(Endpoint):
     def step(self):
         self.co.send(None)
 
+    def type(self, text):  # keys on the brain's keyboard, then Enter
+        self.inbox += [("__key", ord(c)) for c in text] + [("__key", 13)]
+
 
 class World:
     def __init__(self, me, settle, relay=RELAY_UPGRADED):
         self.tick, self.me, self.settle, self.relay = 0, me, settle * 20, relay
         self.endpoints, self.forges, self.logs = [], [], []
+        self.screen = {}  # the brain's dashboard, row -> text
         tmp = tempfile.mkdtemp()
-        self.files = {"/home/ssass_node.lua": NODE_FILE, "/home/ssass_target": os.path.join(tmp, "target")}
+        self.files = {"/home/ssass_node.lua": NODE_FILE, "/home/ssass_target": os.path.join(tmp, "target"),
+                      "/home/ssass_units": os.path.join(tmp, "units")}
         self.brain = None
+
+    def draw(self, y, s):
+        self.screen[y] = s.rstrip()
+        if "error" in s or "crashed" in s:  # events scroll off the dashboard; keep these for the asserts
+            if s.rstrip() not in self.logs:
+                self.logs.append(s.rstrip())
+
+    def dashboard(self):
+        return "\n".join(self.screen[y] for y in sorted(self.screen))
 
     def start_brain(self, target):
         if self.brain is None:
@@ -299,6 +324,7 @@ class World:
     def add_forge(self, start, C=0.0, A=0.0, rate=LUV, per_unit=4, per_iface=2):
         f = Forge(self, start, C, A, per_iface)
         for x in f.ifaces:  # interfaces stock up from ME before anything starts
+            x.last = -x.rate
             x.grid_tick()
         boot = src("ssass_boot.lua")
         for k in range(0, 16, per_unit):
@@ -308,7 +334,7 @@ class World:
         return f
 
     def run(self, seconds, events=()):
-        events = sorted(events)
+        events = sorted(events, key=lambda e: e[0])  # stable: same-second events run in the order given
         for self.tick in range(self.tick, self.tick + seconds * 20):
             while events and events[0][0] * 20 <= self.tick:
                 events.pop(0)[1]()
@@ -351,7 +377,7 @@ def stage4(relay):
     return w, a, b
 
 
-if __name__ == "__main__":
+def scenarios():
     random.seed(7)
     w, a, b = stage4(RELAY_UPGRADED)
     for name, f in (("SSASS A", a), ("SSASS B", b)):
@@ -361,8 +387,8 @@ if __name__ == "__main__":
         assert lo == hi == 60_000_000 // 16, "must settle exactly on the new target"
         # A's master reboots at 150 s: its 4 hatches drift for ~4 cycles while it boots and self-tests
         assert f.penalty < (0.05 if f is a else 0.01) * f.made, "imbalance penalty must stay small"
-    print("  brain log:", *[l for l in w.logs if "error" in l or "L/hatch" in l][:4], sep="\n    ")
-    assert not [l for l in w.logs if "error" in l], "no unit may crash"
+    print("  dashboard:", *w.dashboard().splitlines()[:6], sep="\n    ")
+    assert not w.logs, "no unit may crash: " + "; ".join(w.logs)
 
     random.seed(7)
     w, a, b = stage4(RELAY_STOCK)
@@ -413,3 +439,55 @@ if __name__ == "__main__":
         print(f"starved interface, seed {seed}: lowest level after 1 min {min(lows)} L/hatch, "
               f"{sum(f.h)} L after 15 min, penalty {f.penalty / f.made:.1%}, starved interface {f.ifaces[7].tank} L")
         assert min(lows) > 1000 and sum(f.h) > 28_000, "a starved interface must not collapse the level"
+
+
+def numbered_on_off():
+    """8M L in ME, target 3,456,000. SSASS A is built empty with hatch 5's front input off; it's fixed at
+    40 s. SSASS B is built empty at 170 s. Both must fill from stock and be numbered 1 and 2. At 290 s
+    `off 2` drains B into ME; at 380 s `on 2` refills it from stock."""
+    random.seed(4)
+    goal = 3_456_000 // 16
+    w = World(me=8_000_000, settle=0)
+    w.start_brain(3_456_000)
+    a = w.add_forge(0)
+    a.no_front.add(5)
+    seen, b = {}, []
+
+    def snap(name):  # levels at the last cycle start: between cycles the units are still correcting
+        seen[name] = (w.dashboard(), w.me, [last_level(f) for f in w.forges])
+        print(f"  {w.tick / 20:5.0f}s {name}: ME {w.me}, interfaces {sum(x.tank for f in w.forges for x in f.ifaces)}, "
+              + ", ".join(f"hatches {sum(f.h)} tanks {sum(f.ptank)} penalty {f.penalty} made {f.made}" for f in w.forges))
+
+    def build_b():
+        b.append(w.add_forge(0))
+
+    w.run(500, [(40, lambda: snap("blocked")), (40, a.no_front.clear), (90, lambda: snap("fixed")),
+                (170, lambda: snap("A full")), (170, build_b), (290, lambda: snap("B full")),
+                (290, lambda: w.brain.type("off 2")), (380, lambda: snap("B off")),
+                (380, lambda: w.brain.type("on 2"))])
+    b = b[0]
+    print(f"numbered, on/off: A {seen['A full'][2][0]} L/hatch at 170 s, B {seen['B full'][2][1]} 120 s after "
+          f"it was built, B {seen['B off'][2][1]} 90 s after `off 2`, {last_level(b)} 120 s after `on 2`; "
+          f"ME {w.me} L, penalty A {a.penalty} L, B {b.penalty} L")
+    print("  dashboard at 40 s:", *seen["blocked"][0].splitlines()[:5], sep="\n    ")
+    print("  dashboard at the end:", *w.dashboard().splitlines()[:5], sep="\n    ")
+    assert "tp05-tra: can't fill" in seen["blocked"][0] or "tp05-tra: refused" in seen["blocked"][0], \
+        "the dashboard must name the hatch"
+    # A unit switching a cycle off costs half a rise per hatch: rare (~0.3% of cycles), typically 0-2k L
+    # per 3.456M fill, worst seen ~50k. Before the noFill guard the blocked hatch alone cost 1.27M.
+    assert a.penalty < 70_000 and b.penalty < 70_000, \
+        "imbalance penalty under 2% of what's filled from stock; a hatch that can't be filled must stop the rise"
+    assert "tp05" not in seen["fixed"][0], "the problem must clear once it's fixed"
+    assert seen["A full"][2][0] == (goal, goal), "A must fill from stock"
+    assert seen["B full"][2][1] == (goal, goal), "B must fill from stock"
+    assert seen["B off"][2][1] == (0, 0) and seen["B off"][1] > seen["B full"][1] + 3_000_000, "off: B drains into ME"
+    assert last_level(b) == last_level(a) == (goal, goal), "on: B refills; A is untouched throughout"
+    rows = [l for l in w.dashboard().splitlines() if l[:2] in (" 1", " 2")]
+    assert len(rows) == 2 and "OFF" not in w.dashboard(), "two SSASSs, numbered 1 and 2, both on"
+    assert not w.logs, "no unit may crash: " + "; ".join(w.logs)
+
+
+if __name__ == "__main__":  # --new: only the newest scenario
+    numbered_on_off()
+    if "--new" not in sys.argv:
+        scenarios()
