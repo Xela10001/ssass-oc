@@ -211,9 +211,11 @@ function(py, code, arg, openos)
       "math", "string", "table", "coroutine" }) do env[k] = _G[k] end
   env.load = function(c, n, m, e) return load(c, n, m or "t", e or env) end
   if openos then -- the brain runs OpenOS
+    local fg = 0xFFFFFF
     component.gpu = {
       getResolution = function() return 100, 30 end,
-      set = function(x, y, s) py.screen(y, s) return true end,
+      set = function(x, y, s) py.screen(y, s, fg) return true end,
+      setForeground = function(c) local old = fg; fg = c; return old end,
       fill = function() return true end,
     }
     local mods = {
@@ -300,13 +302,14 @@ class World:
         self.tick, self.me, self.settle, self.relay = 0, me, settle * 20, relay
         self.endpoints, self.forges, self.logs = [], [], []
         self.screen = {}  # the brain's dashboard, row -> text
+        self.colors = {}  # row -> foreground color
         tmp = tempfile.mkdtemp()
         self.files = {"/home/ssass_node.lua": NODE_FILE, "/home/ssass_target": os.path.join(tmp, "target"),
                       "/home/ssass_units": os.path.join(tmp, "units")}
         self.brain = None
 
-    def draw(self, y, s):
-        self.screen[y] = s.rstrip()
+    def draw(self, y, s, color=None):
+        self.screen[y], self.colors[y] = s.rstrip(), color
         if "error" in s or "crashed" in s:  # events scroll off the dashboard; keep these for the asserts
             if s.rstrip() not in self.logs:
                 self.logs.append(s.rstrip())
@@ -454,8 +457,11 @@ def numbered_on_off():
     a.no_front.add(5)
     seen, b = {}, []
 
+    def row_colors():  # start of each SSASS row and problem line -> its color
+        return {w.screen[y][:12].strip(): w.colors[y] for y in w.screen if w.screen[y][:2] in (" 1", " 2", "  ")}
+
     def snap(name):  # levels at the last cycle start: between cycles the units are still correcting
-        seen[name] = (w.dashboard(), w.me, [last_level(f) for f in w.forges])
+        seen[name] = (w.dashboard(), w.me, [last_level(f) for f in w.forges], row_colors())
         print(f"  {w.tick / 20:5.0f}s {name}: ME {w.me}, interfaces {sum(x.tank for f in w.forges for x in f.ifaces)}, "
               + ", ".join(f"hatches {sum(f.h)} tanks {sum(f.ptank)} penalty {f.penalty} made {f.made}" for f in w.forges))
 
@@ -491,6 +497,10 @@ def numbered_on_off():
     assert last_level(b) == last_level(a) == (goal, goal), "B refills after `on 2`, A once its hatch is fixed"
     rows = [l for l in w.dashboard().splitlines() if l[:2] in (" 1", " 2")]
     assert len(rows) == 2 and all(r[4:6] == "on" for r in rows), "two SSASSs, numbered 1 and 2, both on"
+    red, gray, green = 0xFF3333, 0xCCCCCC, 0x33CC33
+    assert seen["A stopped"][3]["1  STOP"] == red and seen["A stopped"][3]["! tp09"] == red \
+        and seen["A stopped"][3]["2  OFF"] == gray and row_colors()["1  on"] == row_colors()["2  on"] == green, \
+        "colors: stopped and problems red, off gray, at target green"
     assert not w.logs, "no unit may crash: " + "; ".join(w.logs)
 
 

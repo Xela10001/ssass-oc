@@ -26,7 +26,7 @@ Running the same command again updates the programs and keeps the stored target.
 
 The brain's screen lists every SSASS by number. An SSASS gets the next number the first time it reports, about 10 seconds after its unit computers boot, so the first one you build is 1, the next is 2, and so on. The numbers are stored in `/home/ssass_units`; delete that file to renumber from scratch.
 
-Each row shows whether the SSASS is on, the antimatter in its hatches, how full it is against the target, what its private tanks hold, and what it's doing. Problems are listed under the row they belong to:
+Each row shows whether the SSASS is on, the antimatter in its hatches, how full it is against the target, what its private tanks hold, and what it's doing. A row is green at target, yellow while it's moving or waiting, gray when switched off, and red when stopped or silent. Problems are listed in red under the row they belong to:
 
 - a hatch whose front input is off ("can't fill its hatch", or "refused a fill" when it went off while running),
 - a hatch the transposer can't drain into its tank, or a tank it can't empty into the interface,

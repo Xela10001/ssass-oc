@@ -78,12 +78,20 @@ end
 local gpu = component.gpu
 local W, H = gpu.getResolution()
 local input = ""
+-- Minecraft dye colors: a tier 2 screen shows exactly these, tier 3 close ones, tier 1 white
+local WHITE, GRAY, RED, YELLOW, GREEN, BLUE = 0xFFFFFF, 0xCCCCCC, 0xFF3333, 0xFFFF33, 0x33CC33, 0x6699FF
+
+local function eventColor(s)
+  if s:find("error") or s:find("STOPPED") or s:find("no SSASS") or s:find("unknown") then return RED end
+  if s:find("restarted") or s:find("new SSASS") or s:find("switched on") then return GREEN end
+  return GRAY
+end
 
 local function draw()
   local now, rows = computer.uptime(), {}
-  local function add(s) rows[#rows + 1] = s end
-  add(("target %s L per SSASS (%s L per hatch)"):format(fmt(target), fmt(target // 16)))
-  add(" #  state       antimatter   fill   private tanks  status")
+  local function add(s, c) rows[#rows + 1] = { s, c } end
+  add(("target %s L per SSASS (%s L per hatch)"):format(fmt(target), fmt(target // 16)), BLUE)
+  add(" #  state       antimatter   fill   private tanks  status", GRAY)
   for n = 1, count do
     local s, probs = ss[n], {}
     local state = off[n] and "OFF" or s and s.stop and "STOP" or "on"
@@ -96,24 +104,27 @@ local function draw()
       end
     end
     if not s or now - s.at > 20 then
-      add(("%2d  %-5s  %s"):format(n, state, s and ("no report for %d s"):format(math.floor(now - s.at)) or "waiting for its first report"))
+      add(("%2d  %-5s  %s"):format(n, state, s and ("no report for %d s"):format(math.floor(now - s.at)) or "waiting for its first report"),
+        s and RED or GRAY)
     else
       local total, goal = s.L * 16, off[n] and 0 or target
       add(("%2d  %-5s %15s  %4s  %13s  %s"):format(n, state, fmt(total),
-        goal > 0 and ("%d%%"):format(math.min(999, total * 100 // goal)) or "-", fmt(s.spare), s.why))
+        goal > 0 and ("%d%%"):format(math.min(999, total * 100 // goal)) or "-", fmt(s.spare), s.why),
+        state == "STOP" and RED or state == "OFF" and GRAY or s.why == "at target" and GREEN or YELLOW)
     end
     table.sort(probs)
-    for _, p in ipairs(probs) do add("      ! " .. p) end
+    for _, p in ipairs(probs) do add("      ! " .. p, RED) end
   end
-  if count == 0 then add("    no SSASS has reported yet; units report about 10 s after they boot") end
-  local top = #rows
+  if count == 0 then add("    no SSASS has reported yet; units report about 10 s after they boot", GRAY) end
+  local top, fg = #rows, nil
   for y = 1, H do
-    local s = rows[y] or ""
-    if y == H then s = "> " .. input .. "_"
-    elseif y == H - 1 then s = "on N | off N | target L | q    (N: SSASS numbers, e.g. off 3 4)"
-    elseif y == H - 2 then s = ("-"):rep(W)
-    elseif y > top then s = log[#log - (H - 3 - y)] or "" -- newest event just above the line
+    local s, c = table.unpack(rows[y] or { "", WHITE })
+    if y == H then s, c = "> " .. input .. "_", WHITE
+    elseif y == H - 1 then s, c = "on N | off N | target L | q    (N: SSASS numbers, e.g. off 3 4)", GRAY
+    elseif y == H - 2 then s, c = ("-"):rep(W), GRAY
+    elseif y > top then s = log[#log - (H - 3 - y)] or ""; c = eventColor(s) -- newest event just above the line
     end
+    if c ~= fg then gpu.setForeground(c); fg = c end
     gpu.set(1, y, (s .. (" "):rep(W)):sub(1, W))
   end
 end
@@ -207,5 +218,6 @@ while true do
     end
   end
 end
+gpu.setForeground(WHITE)
 require("term").clear()
 print("brain stopped. Units hold their level until it runs again.")
